@@ -1,500 +1,519 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, tick } from 'svelte';
   import Skeleton from '../components/Skeleton.svelte';
+  import SeasonStrip from '../components/sponsor/SeasonStrip.svelte';
+  import SponsorContactForm from '../components/sponsor/SponsorContactForm.svelte';
   import { fetchData } from '$lib/fetch';
-  import { apiPost } from '$lib/api';
-  import { getTurnstileService } from '$lib/context';
-  import { whenTurnstileReady } from '$lib/turnstile.js';
+  import { groupEvents, type EventIndexItem } from '$lib/events';
+  import { formatEventCardRange } from '$lib/utils';
+  import {
+    sponsorStats,
+    sponsorTiers,
+    sponsorOffers,
+    sponsorFunds,
+    sponsorRules,
+    sponsorContactEmail,
+  } from '$lib/sponsor-tiers';
 
-  interface SponsorItem {
-    slug: string;
-    title: string;
-    tier: string;
-    description?: string;
-    url?: string;
-    featured?: boolean;
-    path: string;
-    tags: string[];
-  }
-
-  interface ContentIndex {
-    items: SponsorItem[];
-  }
-
-  const tiers = ['platinum', 'gold', 'silver', 'bronze', 'community'] as const;
-
-  type Tier = (typeof tiers)[number];
-
-  const tierInfo: Record<Tier, { label: string; amount: string; color: string }> = {
-    platinum: { label: 'Platinum', amount: '$10,000+', color: '#1B2A3C' },
-    gold: { label: 'Gold', amount: '$5,000+', color: '#B87333' },
-    silver: { label: 'Silver', amount: '$2,000+', color: '#6B6560' },
-    bronze: { label: 'Bronze', amount: '$500+', color: '#9C9590' },
-    community: { label: 'Community', amount: 'In-kind', color: '#9C9590' },
-  };
-
-  let sponsors = $state<SponsorItem[]>([]);
+  let upcoming = $state<EventIndexItem[]>([]);
   let loading = $state(true);
   let error = $state<string | null>(null);
-
-  // Contact form state
   let showForm = $state(false);
-  let formName = $state('');
-  let formPhone = $state('');
-  let formDate = $state('');
-  let formTime = $state('');
-  let formSubmitted = $state(false);
-  let formError = $state<string | null>(null);
-  let turnstileWidgetId = $state<string | null>(null);
-  let turnstileContainer = $state<HTMLDivElement | null>(null);
-
-  let turnstile = $state(getTurnstileService());
-
-  function renderTurnstile() {
-    if (turnstileContainer && turnstileWidgetId === null) {
-      const id = turnstile.render(turnstileContainer!);
-      if (id) {
-        turnstileWidgetId = id;
-      } else {
-        whenTurnstileReady().then(() => {
-          if (turnstileContainer && turnstileWidgetId === null) {
-            turnstileWidgetId = turnstile.render(turnstileContainer!);
-          }
-        });
-      }
-    }
-  }
-
-  async function handleSubmit(e: Event) {
-    e.preventDefault();
-    formError = null;
-
-    if (!formName.trim() || !formPhone.trim()) {
-      formError = 'Name and phone number required.';
-      return;
-    }
-    const phoneClean = formPhone.replace(/[\s()-]/g, '');
-    if (phoneClean.length < 7) {
-      formError = 'Enter a valid phone number.';
-      return;
-    }
-
-    const turnstileToken = turnstileWidgetId
-      ? turnstile.getResponse(turnstileWidgetId)
-      : '';
-    if (!turnstileToken) {
-      formError = 'Please complete the verification.';
-      return;
-    }
-
-    const result = await apiPost('contact-sponsor', {
-      name: formName,
-      phone: formPhone,
-      preferredDate: formDate || undefined,
-      preferredTime: formTime || undefined,
-      turnstileToken,
-    });
-
-    if (result.ok) {
-      formSubmitted = true;
-    } else {
-      formError = result.error ?? 'Something went wrong.';
-    }
-  }
-
-  function resetForm() {
-    showForm = false;
-    formName = '';
-    formPhone = '';
-    formDate = '';
-    formTime = '';
-    formSubmitted = false;
-    formError = null;
-    if (turnstileWidgetId) {
-      turnstile.reset(turnstileWidgetId);
-    }
-  }
+  let formAnchor = $state<HTMLElement | null>(null);
 
   async function load() {
+    loading = true;
+    error = null;
     try {
-      const data = await fetchData<ContentIndex>('/data/sponsors/index.json');
-      sponsors = data.items;
-    } catch (err) {
-      error = err instanceof Error ? err.message : 'Failed to load';
+      const data = await fetchData<{ items: EventIndexItem[] }>(
+        '/data/events/index.json',
+      );
+      upcoming = groupEvents(data.items).upcoming.slice(0, 3);
+    } catch (e) {
+      error = e instanceof Error ? e.message : 'Failed to load events';
     } finally {
       loading = false;
     }
   }
 
-  $effect(() => {
-    if (showForm && turnstileContainer) {
-      renderTurnstile();
-    }
-  });
+  async function openForm() {
+    showForm = true;
+    await tick();
+    formAnchor?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
 
   onMount(load);
 </script>
 
-<div class="container page">
-  <p class="section__label">Sponsorship</p>
-  <h1 class="page-title">Support AI Nooga</h1>
-  <p class="sponsor-page__intro">
-    AI Nooga is a volunteer-run club. Sponsorships from local businesses and benevolent
-    individuals make our events, workshops, and community programs possible.
-  </p>
-
-  <hr class="divider" />
-
-  <section>
-    <p class="section__label">Why sponsor</p>
-    <h2 class="section__title">Invest in Chattanooga's AI future</h2>
-    <div class="sponsor-page__reasons">
-      <div class="reason">
-        <h3>Invest in talent</h3>
-        <p>
-          Chattanooga's AI community is growing. Sponsors get early access to the people
-          who will shape the city's technology workforce.
+<div class="sponsor">
+  <header class="sponsor-top">
+    <div class="container sponsor-top__inner">
+      <div>
+        <p class="section__label sponsor-top__label">Sponsorship</p>
+        <h1 class="sponsor-top__title">
+          Sponsor AI Nooga, Chattanooga's AI Collective chapter
+        </h1>
+        <p class="sponsor-top__lede">
+          Hands-on monthly meetups across education, policy, networking and research, run
+          by volunteers. Every sponsor dollar stays local and goes to food, space, compute
+          and prizes for the people who show up.
+        </p>
+        <p class="sponsor-top__contact">
+          Talk to us about sponsoring:
+          <a href="mailto:{sponsorContactEmail}">{sponsorContactEmail}</a>
         </p>
       </div>
-      <div class="reason">
-        <h3>Shape policy</h3>
-        <p>
-          AI Nooga engages with local and state policy. Sponsors help ensure Chattanooga's
-          voice is heard in AI governance conversations.
-        </p>
-      </div>
-      <div class="reason">
-        <h3>Build community</h3>
-        <p>
-          Your support makes free and low-cost events accessible to everyone. It's a
-          direct investment in the city's intellectual fabric.
-        </p>
-      </div>
-    </div>
-  </section>
-
-  <hr class="divider" />
-
-  <section>
-    <p class="section__label">Tiers</p>
-    <h2 class="section__title">Sponsorship levels</h2>
-    <div class="tier-list" style="margin-top: var(--space-lg)">
-      {#each tiers as tier (tier)}
-        <div class="tier-item" style="border-left-color: {tierInfo[tier].color}">
-          <div class="tier-item__header">
-            <h3 class="tier-item__name">{tierInfo[tier].label}</h3>
-            <span class="tier-item__amount">{tierInfo[tier].amount}</span>
+      <dl class="sponsor-stats">
+        {#each sponsorStats as stat, i (stat.label)}
+          <div class="sponsor-stat" class:sponsor-stat--key={i === 0}>
+            <dt class="sponsor-stat__value">{stat.value}</dt>
+            <dd class="sponsor-stat__label">{stat.label}</dd>
           </div>
-          <ul class="tier-item__benefits">
-            {#if tier === 'platinum'}
-              <li>Hero logo on homepage + sponsor page</li>
-              <li>Named in all event materials</li>
-              <li>Dedicated event sponsorship option</li>
-              <li>Mention in newsletter</li>
-            {:else if tier === 'gold'}
-              <li>Logo on sponsor page</li>
-              <li>Named in event materials</li>
-              <li>Newsletter mention</li>
-            {:else if tier === 'silver'}
-              <li>Logo on sponsor page</li>
-              <li>Newsletter mention</li>
-            {:else if tier === 'bronze'}
-              <li>Name on sponsor page</li>
-            {:else}
-              <li>Acknowledged on sponsor page</li>
-            {/if}
-          </ul>
-        </div>
-      {/each}
+        {/each}
+      </dl>
+    </div>
+  </header>
+
+  <section class="section">
+    <div class="container">
+      <h2 class="section__title">How far each tier carries you through the year</h2>
+      <SeasonStrip />
+      <p class="sponsor-note">
+        Single-meetup tiers cover one meetup of your choice. Quarterly and up put your
+        name on every meetup in that stretch as "presented by." Hero adds the whole
+        Southeast region.
+      </p>
     </div>
   </section>
 
-  <hr class="divider" />
-
-  <section>
-    <p class="section__label">Current sponsors</p>
-    <h2 class="section__title">Supported by</h2>
-    {#if loading}
-      <div class="stack" style="margin-top: var(--space-lg)">
-        <Skeleton height="3rem" width="200px" />
-      </div>
-    {:else if error}
-      <p class="error-msg">
-        Could not load sponsors. <button onclick={load} class="link-btn">Retry</button>
-      </p>
-    {:else}
-      <div class="current-sponsors" style="margin-top: var(--space-lg)">
-        {#each sponsors as sponsor (sponsor.slug)}
-          <a
-            href={sponsor.url ?? '#'}
-            class="sponsor-card card"
-            target="_blank"
-            rel="noopener"
-          >
-            <span
-              class="sponsor-card__tier"
-              style="color: {tierInfo[sponsor.tier as Tier]?.color ?? '#6B6560'}"
-              >{sponsor.tier}</span
-            >
-            <h3 class="sponsor-card__name">{sponsor.title}</h3>
-            {#if sponsor.description}
-              <p class="sponsor-card__desc">{sponsor.description}</p>
+  <section class="section">
+    <div class="container">
+      <h2 class="section__title">Seven ways in, each building on the last</h2>
+      <div class="tier-grid">
+        {#each sponsorTiers as tier (tier.name)}
+          <article class="tier-card tier-card--{tier.level}">
+            <h3 class="tier-card__name">{tier.name}</h3>
+            <p class="tier-card__amount">{tier.amount}</p>
+            <p class="tier-card__reach">{tier.reach}</p>
+            {#if tier.inherits}
+              <p class="tier-card__inherits">{tier.inherits}</p>
             {/if}
-          </a>
+            <ul class="tier-card__list">
+              {#each tier.benefits as benefit (benefit)}
+                <li>{benefit}</li>
+              {/each}
+            </ul>
+          </article>
         {/each}
       </div>
-    {/if}
-  </section>
-
-  <hr class="divider" />
-
-  <section>
-    {#if formSubmitted}
-      <div class="form-success">
-        <h2 class="section__title">Thank you</h2>
-        <p>We'll call you back at {formPhone} to discuss sponsorship opportunities.</p>
-        <button
-          class="btn btn-outline"
-          onclick={resetForm}
-          style="margin-top: var(--space-lg)">Send another</button
-        >
-      </div>
-    {:else if showForm}
-      <p class="section__label">Contact us</p>
-      <h2 class="section__title">Let's talk</h2>
-      <p class="sponsor-page__intro" style="margin-bottom: var(--space-lg)">
-        Leave your details and we'll call you back to discuss sponsorship options.
+      <p class="sponsor-inkind">
+        <strong>Cash or in-kind.</strong> A tier's value can come as money or as the thing
+        itself at the same worth, like a room for the night, API credits for a hands-on
+        session, or catered food.
       </p>
-      <form class="contact-form" onsubmit={handleSubmit}>
-        <label class="form-field">
-          <span class="form-label">Name</span>
-          <input
-            type="text"
-            class="form-input"
-            bind:value={formName}
-            placeholder="Your name"
-            required
-          />
-        </label>
-        <label class="form-field">
-          <span class="form-label">Phone number</span>
-          <input
-            type="tel"
-            class="form-input"
-            bind:value={formPhone}
-            placeholder="(423) 555-0123"
-            required
-          />
-        </label>
-        <label class="form-field">
-          <span class="form-label">Best date to call</span>
-          <input type="date" class="form-input" bind:value={formDate} />
-        </label>
-        <label class="form-field">
-          <span class="form-label">Best time to call</span>
-          <input type="time" class="form-input" bind:value={formTime} />
-        </label>
-        <div bind:this={turnstileContainer}></div>
-        {#if formError}
-          <p class="error-msg">{formError}</p>
-        {/if}
-        <div class="form-actions">
-          <button type="submit" class="btn btn-primary">Send request</button>
-          <button
-            type="button"
-            class="btn btn-outline"
-            onclick={() => {
-              showForm = false;
-            }}>Cancel</button
-          >
-        </div>
-      </form>
-    {:else}
-      <div class="sponsor-cta">
-        <p class="section__label">Get involved</p>
-        <h2 class="section__title">Interested in sponsoring?</h2>
-        <p>
-          Reach out and we'll call you back to discuss how your organization can support
-          Chattanooga's AI community.
-        </p>
-        <button
-          class="btn btn-primary"
-          onclick={() => {
-            showForm = true;
-          }}>Contact us</button
-        >
-      </div>
-    {/if}
+    </div>
   </section>
+
+  <section class="section section-alt">
+    <div class="container sponsor-columns">
+      <div>
+        <h2 class="sponsor-columns__title">We shape each package around you</h2>
+        <p class="sponsor-columns__intro">
+          The tiers are a starting point. Here's what we can put together, depending on
+          what matters to your team.
+        </p>
+        <ul class="sponsor-offers">
+          {#each sponsorOffers as offer (offer)}
+            <li>{offer}</li>
+          {/each}
+        </ul>
+      </div>
+      <div>
+        <h2 class="sponsor-columns__title">Where your support goes</h2>
+        <dl class="sponsor-funds">
+          {#each sponsorFunds as fund (fund.name)}
+            <div class="sponsor-fund">
+              <dt>{fund.name}</dt>
+              <dd>{fund.detail}</dd>
+            </div>
+          {/each}
+        </dl>
+        <h2 class="sponsor-columns__title">How we work with sponsors</h2>
+        <ul class="sponsor-rules">
+          {#each sponsorRules as rule (rule)}
+            <li>{rule}</li>
+          {/each}
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <section class="section">
+    <div class="container">
+      <h2 class="section__title">Coming up</h2>
+      {#if loading}
+        <div class="sponsor-events">
+          {#each [1, 2, 3] as _, i (i)}
+            <div class="card"><Skeleton height="6rem" /></div>
+          {/each}
+        </div>
+      {:else if error}
+        <p class="error-msg">
+          Could not load events. <button onclick={load} class="link-btn">Retry</button>
+        </p>
+      {:else if upcoming.length === 0}
+        <p class="sponsor-note">
+          New meetups are posted on the <a href="/events">events page</a>.
+        </p>
+      {:else}
+        <div class="sponsor-events">
+          {#each upcoming as event (event.slug)}
+            <a href="/events/{event.slug}" class="sponsor-event card">
+              <span class="sponsor-event__date">
+                {formatEventCardRange(event.date, event.endDate)}
+              </span>
+              <span class="sponsor-event__title">{event.title}</span>
+              {#if event.excerpt}
+                <span class="sponsor-event__excerpt">{event.excerpt}</span>
+              {/if}
+            </a>
+          {/each}
+        </div>
+      {/if}
+    </div>
+  </section>
+
+  <section class="sponsor-cta">
+    <div class="container sponsor-cta__inner">
+      <div>
+        <h2 class="sponsor-cta__title">Let's find the right fit</h2>
+        <p class="sponsor-cta__text">
+          Tell us what you'd like your team to get out of it, and we'll put the package
+          together with you.
+        </p>
+      </div>
+      <div class="sponsor-cta__actions">
+        <button class="btn btn-primary sponsor-cta__btn" onclick={openForm}>
+          Request a call
+        </button>
+        <p class="sponsor-cta__email">
+          And email <a href="mailto:{sponsorContactEmail}">{sponsorContactEmail}</a>
+        </p>
+      </div>
+    </div>
+  </section>
+
+  {#if showForm}
+    <section class="section" bind:this={formAnchor}>
+      <div class="container sponsor-form">
+        <SponsorContactForm onclose={() => (showForm = false)} />
+      </div>
+    </section>
+  {/if}
 </div>
 
 <style>
-  .sponsor-page__intro {
-    font-size: var(--text-lg);
-    color: var(--color-text-secondary);
-    line-height: var(--leading-relaxed);
-    max-width: 600px;
+  /* Title band */
+  .sponsor-top {
+    background: var(--color-primary);
+    color: var(--color-surface);
+    padding: var(--space-4xl) 0;
   }
 
-  .sponsor-page__reasons {
+  .sponsor-top__inner {
     display: grid;
-    grid-template-columns: repeat(3, 1fr);
-    gap: var(--space-xl);
-    margin-top: var(--space-lg);
+    grid-template-columns: 3fr 2fr;
+    gap: var(--space-3xl);
+    align-items: center;
   }
 
-  .reason h3 {
+  .sponsor-top__label {
+    color: var(--color-accent-light);
+  }
+
+  .sponsor-top__title {
     font-family: var(--font-heading);
+    font-size: var(--text-5xl);
+    line-height: var(--leading-tight);
+    margin-bottom: var(--space-lg);
+  }
+
+  .sponsor-top__lede {
     font-size: var(--text-lg);
-    font-weight: 600;
-    margin-bottom: var(--space-sm);
-  }
-
-  .reason p {
-    font-size: var(--text-sm);
-    color: var(--color-text-secondary);
     line-height: var(--leading-relaxed);
+    color: var(--color-accent-subtle);
+    margin-bottom: var(--space-lg);
   }
 
-  .tier-list {
-    display: flex;
-    flex-direction: column;
+  .sponsor-top__contact a,
+  .sponsor-cta__email a {
+    color: var(--color-accent-light);
+    font-weight: var(--font-weight-semibold);
+  }
+
+  .sponsor-stats {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: var(--space-md);
   }
 
-  .tier-item {
-    border-left: 3px solid;
-    padding-left: var(--space-lg);
+  .sponsor-stat {
+    background: var(--color-primary-light);
+    border-radius: var(--radius-md);
+    padding: var(--space-lg);
   }
 
-  .tier-item__header {
-    display: flex;
-    align-items: baseline;
-    gap: var(--space-md);
+  .sponsor-stat--key {
+    background: var(--color-accent);
   }
 
-  .tier-item__name {
+  .sponsor-stat__value {
+    font-family: var(--font-heading);
+    font-size: var(--text-3xl);
+    line-height: var(--leading-tight);
+  }
+
+  .sponsor-stat__label {
+    font-size: var(--text-sm);
+    margin: var(--space-xs) 0 0;
+  }
+
+  .sponsor-note {
+    color: var(--color-text-secondary);
+    margin-top: var(--space-lg);
+    max-width: var(--content-narrow);
+  }
+
+  /* Tier cards */
+  .tier-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: var(--space-lg);
+    margin-top: var(--space-xl);
+  }
+
+  .tier-card {
+    background: var(--color-surface);
+    border: var(--border-width-thin) solid var(--color-border);
+    border-radius: var(--radius-lg);
+    padding: var(--space-xl);
+  }
+
+  .tier-card--stretch {
+    border-color: var(--color-accent);
+  }
+
+  .tier-card--year {
+    border: var(--border-width-strong) solid var(--color-primary);
+  }
+
+  .tier-card--hero {
+    grid-column: 1 / -1;
+    background: var(--color-primary);
+    border-color: var(--color-primary);
+    color: var(--color-surface);
+  }
+
+  .tier-card__name {
     font-family: var(--font-heading);
     font-size: var(--text-xl);
-    font-weight: 400;
   }
 
-  .tier-item__amount {
-    font-family: var(--font-body);
-    font-size: var(--text-sm);
-    color: var(--color-text-muted);
-  }
-
-  .tier-item__benefits {
-    font-size: var(--text-sm);
-    color: var(--color-text-secondary);
-    margin-top: var(--space-sm);
-    padding-left: var(--space-lg);
-    line-height: var(--leading-relaxed);
-  }
-
-  .tier-item__benefits li {
-    margin-bottom: var(--space-xs);
-  }
-
-  .current-sponsors {
-    display: flex;
-    flex-direction: column;
-    gap: var(--space-md);
-  }
-
-  .sponsor-card {
-    text-decoration: none;
-    color: inherit;
-  }
-
-  .sponsor-card__tier {
-    font-size: var(--text-xs);
-    font-weight: 600;
-    text-transform: uppercase;
-    letter-spacing: 0.05em;
-  }
-
-  .sponsor-card__name {
+  .tier-card__amount {
     font-family: var(--font-heading);
-    font-size: var(--text-lg);
-    font-weight: 400;
+    font-size: var(--text-4xl);
+    color: var(--color-accent);
+    line-height: var(--leading-tight);
     margin: var(--space-xs) 0;
   }
 
-  .sponsor-card__desc {
+  .tier-card--hero .tier-card__amount {
+    color: var(--color-accent-light);
+  }
+
+  .tier-card__reach {
     font-size: var(--text-sm);
-    color: var(--color-text-secondary);
-  }
-
-  .sponsor-cta {
-    text-align: center;
-  }
-
-  .sponsor-cta p {
-    color: var(--color-text-secondary);
-    margin-bottom: var(--space-lg);
-    max-width: 480px;
-    margin-left: auto;
-    margin-right: auto;
-  }
-
-  .contact-form {
-    max-width: 480px;
-  }
-
-  .form-field {
-    display: block;
+    color: var(--color-text-muted);
     margin-bottom: var(--space-md);
   }
 
-  .form-label {
-    display: block;
+  .tier-card__inherits {
     font-size: var(--text-sm);
-    font-weight: 500;
-    color: var(--color-text-secondary);
+    font-weight: var(--font-weight-semibold);
     margin-bottom: var(--space-xs);
   }
 
-  .form-input {
-    width: 100%;
-    padding: var(--space-sm) var(--space-md);
-    font-family: var(--font-body);
-    font-size: var(--text-base);
-    color: var(--color-text);
-    background: var(--color-surface);
-    border: 1px solid var(--color-border);
-    border-radius: var(--radius-sm);
-    transition: border-color 0.15s ease;
+  .tier-card--hero .tier-card__reach,
+  .tier-card--hero .tier-card__inherits {
+    color: var(--color-accent-subtle);
   }
 
-  .form-input:focus {
-    outline: none;
-    border-color: var(--color-accent);
-    box-shadow: 0 0 0 2px var(--color-accent-subtle);
+  .tier-card__list {
+    padding-left: var(--space-lg);
+    line-height: var(--leading-relaxed);
   }
 
-  .form-actions {
-    display: flex;
+  .sponsor-inkind {
+    background: var(--color-accent-subtle);
+    border-radius: var(--radius-md);
+    padding: var(--space-lg);
+    margin-top: var(--space-xl);
+  }
+
+  /* Offers, funds, rules */
+  .sponsor-columns {
+    display: grid;
+    grid-template-columns: 3fr 2fr;
+    gap: var(--space-3xl);
+  }
+
+  .sponsor-columns__title {
+    font-family: var(--font-heading);
+    font-size: var(--text-2xl);
+    margin-bottom: var(--space-md);
+  }
+
+  .sponsor-columns__intro {
+    color: var(--color-text-secondary);
+    margin-bottom: var(--space-lg);
+  }
+
+  .sponsor-offers {
+    columns: 2;
+    column-gap: var(--space-xl);
+    padding-left: var(--space-lg);
+    line-height: var(--leading-relaxed);
+  }
+
+  .sponsor-offers li {
+    break-inside: avoid;
+    margin-bottom: var(--space-xs);
+  }
+
+  .sponsor-funds {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: var(--space-md);
-    margin-top: var(--space-lg);
+    margin-bottom: var(--space-2xl);
   }
 
-  .form-success {
-    text-align: center;
+  .sponsor-fund {
+    background: var(--color-surface);
+    border-radius: var(--radius-md);
+    padding: var(--space-md);
   }
 
-  .form-success p {
+  .sponsor-fund dt {
+    font-weight: var(--font-weight-semibold);
+    color: var(--color-accent);
+  }
+
+  .sponsor-fund dd {
+    font-size: var(--text-sm);
+    color: var(--color-text-secondary);
+    margin: var(--space-xs) 0 0;
+  }
+
+  .sponsor-rules {
+    padding-left: var(--space-lg);
+    line-height: var(--leading-relaxed);
+  }
+
+  /* Coming up */
+  .sponsor-events {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: var(--space-lg);
+    margin-top: var(--space-xl);
+  }
+
+  .sponsor-event {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-xs);
+    color: var(--color-text);
+    text-decoration: none;
+  }
+
+  .sponsor-event__date {
+    font-family: var(--font-heading);
+    font-size: var(--text-2xl);
+    color: var(--color-accent);
+  }
+
+  .sponsor-event__title {
+    font-weight: var(--font-weight-semibold);
+    font-size: var(--text-lg);
+  }
+
+  .sponsor-event__excerpt {
+    font-size: var(--text-sm);
     color: var(--color-text-secondary);
   }
 
-  .contact-form .error-msg {
-    margin-top: var(--space-sm);
+  /* Call to action */
+  .sponsor-cta {
+    background: var(--color-primary);
+    color: var(--color-surface);
+    padding: var(--space-4xl) 0;
+  }
+
+  .sponsor-cta__inner {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: var(--space-2xl);
+    flex-wrap: wrap;
+  }
+
+  .sponsor-cta__title {
+    font-family: var(--font-heading);
+    font-size: var(--text-4xl);
+    margin-bottom: var(--space-sm);
+  }
+
+  .sponsor-cta__text {
+    max-width: var(--content-narrow);
+    color: var(--color-accent-subtle);
+  }
+
+  .sponsor-cta__btn {
+    background: var(--color-accent);
+    border-color: var(--color-accent);
+  }
+
+  .sponsor-cta__email {
+    margin-top: var(--space-md);
+  }
+
+  .sponsor-form {
+    max-width: var(--content-narrow);
+  }
+
+  @media (max-width: 900px) {
+    .sponsor-top__inner,
+    .sponsor-columns {
+      grid-template-columns: 1fr;
+    }
+
+    .tier-grid {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
   }
 
   @media (max-width: 768px) {
-    .sponsor-page__reasons {
+    .sponsor-top__title {
+      font-size: var(--text-4xl);
+    }
+
+    .tier-grid,
+    .sponsor-events,
+    .sponsor-funds {
       grid-template-columns: 1fr;
+    }
+
+    .sponsor-offers {
+      columns: 1;
     }
   }
 </style>
